@@ -18,6 +18,13 @@ export default function Quiz({ user, profile }) {
   );
   const topicsKey = useMemo(() => topics.join("|"), [topics]);
 
+  // Chosen on the Home page: how many questions, and whether to favour the newest live ones
+  const questionCount = useMemo(() => {
+    const n = Math.floor(Number(location.state?.questionCount));
+    return n > 0 ? n : QUIZ_CONFIG.questionsPerAttempt;
+  }, [location.state?.questionCount]);
+  const newestFirst = !!location.state?.newestFirst;
+
   // ✅ If quiz is ONLY live-checker -> hide/disable global timer
   const isLiveOnly = useMemo(() => {
     const t = (topics || []).map(String);
@@ -388,20 +395,25 @@ export default function Quiz({ user, profile }) {
         if (t !== "live" && QUESTION_POOLS[t]) pool.push(...QUESTION_POOLS[t]);
       });
 
+      // live questions newest first: the checker lists them in file order, oldest first
+      let liveNewest = [];
+
       if (topics.includes("live")) {
         try {
           const liveQs = await fetchLiveQuestions();
+          liveNewest = [...liveQs].reverse();
 
-          if (isLiveOnly) {
-            const TOTAL = QUIZ_CONFIG.questionsPerAttempt;
-            const LAST_N = 15;
+          if (isLiveOnly && !newestFirst) {
+            // half the newest, half a random draw from the rest
+            const TOTAL = questionCount;
+            const LAST_N = Math.ceil(TOTAL / 2);
 
             if (liveQs.length <= TOTAL) pool.push(...liveQs);
             else {
-              const last15 = liveQs.slice(-LAST_N);
+              const lastN = liveQs.slice(-LAST_N);
               const remaining = liveQs.slice(0, liveQs.length - LAST_N);
-              const random15 = [...remaining].sort(() => Math.random() - 0.5).slice(0, LAST_N);
-              pool.push(...last15, ...random15);
+              const randomRest = [...remaining].sort(() => Math.random() - 0.5).slice(0, TOTAL - LAST_N);
+              pool.push(...lastN, ...randomRest);
             }
           } else {
             pool.push(...liveQs);
@@ -422,9 +434,23 @@ export default function Quiz({ user, profile }) {
 
       const uniqueQuestions = Array.from(map.values());
       const shuffled = [...uniqueQuestions].sort(() => Math.random() - 0.5);
-      const sliceCount = Math.min(QUIZ_CONFIG.questionsPerAttempt, shuffled.length);
+      const sliceCount = Math.min(questionCount, shuffled.length);
 
-      const normalized = shuffled.slice(0, sliceCount).map((q, qi) => {
+      let picked = shuffled.slice(0, sliceCount);
+      if (newestFirst && liveNewest.length) {
+        if (isLiveOnly) {
+          // the newest questions, in newest-first order
+          picked = liveNewest.slice(0, sliceCount);
+        } else {
+          // mixed topics: the live slots get the newest live questions, newest first
+          const liveSlots = picked.flatMap((q, i) => (q.type === "live" ? [i] : []));
+          liveSlots.forEach((slot, j) => {
+            picked[slot] = liveNewest[j];
+          });
+        }
+      }
+
+      const normalized = picked.map((q, qi) => {
         const qid = q.id || `q_${qi}`;
         const type = q.type || "mcq";
 
@@ -500,7 +526,7 @@ export default function Quiz({ user, profile }) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topicsKey, fetchLivePrompt, isLiveOnly]);
+  }, [topicsKey, fetchLivePrompt, isLiveOnly, questionCount, newestFirst]);
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex];

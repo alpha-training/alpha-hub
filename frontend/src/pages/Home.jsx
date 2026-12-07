@@ -72,6 +72,34 @@ export default function Home({ user, profile }) {
     "trading",
   ]);
 
+  // Quiz options, remembered per browser
+  const [questionCount, setQuestionCount] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem("quiz.questionCount"));
+      if (n > 0) return n;
+    } catch {
+      // storage unavailable (private window etc.): use the default
+    }
+    return QUIZ_CONFIG.questionsPerAttempt;
+  });
+  const [newestFirst, setNewestFirst] = useState(() => {
+    try {
+      return localStorage.getItem("quiz.newestFirst") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (Number(questionCount) > 0)
+        localStorage.setItem("quiz.questionCount", String(questionCount));
+      localStorage.setItem("quiz.newestFirst", newestFirst ? "1" : "0");
+    } catch {
+      // storage unavailable (private window etc.): use the default
+    }
+  }, [questionCount, newestFirst]);
+
   const displayName = useMemo(() => {
     if (profile?.firstName) return profile.firstName;
     if (user?.displayName) return user.displayName;
@@ -200,6 +228,10 @@ export default function Home({ user, profile }) {
   const deselectAll = () => setSelectedTopics([]);
 
   const noTopicsSelected = selectedTopics.length === 0;
+  const liveSelected = selectedTopics.includes("live");
+  const MAX_QUESTIONS = 200;
+  const clampCount = (v) =>
+    Math.min(MAX_QUESTIONS, Math.max(1, Math.floor(Number(v)) || 1));
   const lastAttemptMs = toMillis(lastResult?.startedAt);
 
   const lastBreakdown = useMemo(() => {
@@ -352,10 +384,58 @@ export default function Home({ user, profile }) {
           </div>
         </div>
 
+        <div className="bg-gray-900 p-4 rounded-lg border border-gray-700 w-full max-w-xl text-left">
+          <h3 className="font-semibold mb-3 text-gray-300 text-center">
+            Quiz options
+          </h3>
+
+          <div className="flex flex-col gap-3 text-sm">
+            <label className="flex items-center gap-3">
+              <span>Number of questions</span>
+              <input
+                type="number"
+                min={1}
+                max={MAX_QUESTIONS}
+                value={questionCount}
+                onChange={(e) =>
+                  setQuestionCount(e.target.value === "" ? "" : clampCount(e.target.value))
+                }
+                onBlur={() => setQuestionCount(clampCount(questionCount))}
+                className="w-20 px-2 py-1 rounded-md bg-gray-800 border border-gray-600 text-white"
+              />
+            </label>
+
+            <label
+              className={`flex items-start gap-2 ${
+                liveSelected ? "cursor-pointer" : "opacity-50 cursor-not-allowed"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="accent-blue-500 mt-1"
+                checked={newestFirst}
+                disabled={!liveSelected}
+                onChange={(e) => setNewestFirst(e.target.checked)}
+              />
+              <span>
+                Newest first
+                <span className="block text-xs text-gray-400">
+                  Live Checker questions come newest first, for when you&apos;ve
+                  done the older ones many times.
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+
         <div className="flex flex-col md:flex-row gap-4 items-center w-full">
           <Link
             to={noTopicsSelected ? "#" : "/quiz"}
-            state={{ topics: selectedTopics }}
+            state={{
+              topics: selectedTopics,
+              questionCount: clampCount(questionCount),
+              newestFirst: liveSelected && newestFirst,
+            }}
             className={`w-full max-w-xs px-6 py-3 rounded-md shadow text-center text-sm font-medium transition
               ${
                 noTopicsSelected
