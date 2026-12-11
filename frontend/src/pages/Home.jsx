@@ -419,10 +419,10 @@ export default function Home({ user, profile }) {
                 onChange={(e) => setUnseenFirst(e.target.checked)}
               />
               <span>
-                Unseen first
+                Least recently seen first
                 <span className="block text-xs text-gray-400">
-                  Live Checker questions you&apos;ve never had come first, then
-                  the ones you&apos;ve gone longest without.
+                  Live Checker questions you haven&apos;t had for the longest
+                  time come first (any you&apos;ve never had come before those).
                 </span>
               </span>
             </label>
