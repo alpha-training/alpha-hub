@@ -82,9 +82,10 @@ export default function Home({ user, profile }) {
     }
     return QUIZ_CONFIG.questionsPerAttempt;
   });
-  const [newestFirst, setNewestFirst] = useState(() => {
+  const [unseenFirst, setUnseenFirst] = useState(() => {
     try {
-      return localStorage.getItem("quiz.newestFirst") === "1";
+      // falls back to the old "Newest first" setting
+      return (localStorage.getItem("quiz.unseenFirst") ?? localStorage.getItem("quiz.newestFirst")) === "1";
     } catch {
       return false;
     }
@@ -94,11 +95,11 @@ export default function Home({ user, profile }) {
     try {
       if (Number(questionCount) > 0)
         localStorage.setItem("quiz.questionCount", String(questionCount));
-      localStorage.setItem("quiz.newestFirst", newestFirst ? "1" : "0");
+      localStorage.setItem("quiz.unseenFirst", unseenFirst ? "1" : "0");
     } catch {
       // storage unavailable (private window etc.): use the default
     }
-  }, [questionCount, newestFirst]);
+  }, [questionCount, unseenFirst]);
 
   const displayName = useMemo(() => {
     if (profile?.firstName) return profile.firstName;
@@ -413,15 +414,15 @@ export default function Home({ user, profile }) {
               <input
                 type="checkbox"
                 className="accent-blue-500 mt-1"
-                checked={newestFirst}
+                checked={unseenFirst}
                 disabled={!liveSelected}
-                onChange={(e) => setNewestFirst(e.target.checked)}
+                onChange={(e) => setUnseenFirst(e.target.checked)}
               />
               <span>
-                Newest first
+                Unseen first
                 <span className="block text-xs text-gray-400">
-                  Live Checker questions come newest first, for when you&apos;ve
-                  done the older ones many times.
+                  Live Checker questions you&apos;ve never had come first, then
+                  the ones you&apos;ve gone longest without.
                 </span>
               </span>
             </label>
@@ -434,7 +435,7 @@ export default function Home({ user, profile }) {
             state={{
               topics: selectedTopics,
               questionCount: clampCount(questionCount),
-              newestFirst: liveSelected && newestFirst,
+              unseenFirst: liveSelected && unseenFirst,
             }}
             className={`w-full max-w-xs px-6 py-3 rounded-md shadow text-center text-sm font-medium transition
               ${

@@ -2,11 +2,45 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { db } from "../firebase";
-import { addDoc, collection } from "firebase/firestore";
+import { addDoc, collection, getDocs, query, where } from "firebase/firestore";
 import { QUIZ_CONFIG, QUESTION_POOLS, LIVE_CHECKER_API } from "../config";
 import LiveCheckerQuestion from "../components/LiveCheckerQuestion";
 import { fetchLiveQuestions } from "../api/liveQuestions";
 import InlinePrompt from "../components/InlinePrompt";
+
+const toMillis = (t) =>
+  typeof t?.toMillis === "function" ? t.toMillis() : new Date(t || 0).getTime() || 0;
+
+/**
+ * Order live questions for one user: those they've never had in a quiz first
+ * (newest first; the checker lists questions oldest first), then the rest by
+ * when they last had them, longest ago first. If their history can't be read,
+ * falls back to newest first.
+ */
+async function orderUnseenFirst(liveQs, uid) {
+  const newestFirst = [...liveQs].reverse();
+  const lastSeen = new Map(); // "live_<id>" -> ms of the latest quiz it was in
+  try {
+    const snap = await getDocs(query(collection(db, "quizResults"), where("uid", "==", uid)));
+    snap.forEach((d) => {
+      const r = d.data();
+      const at = toMillis(r.startedAt) || toMillis(r.finishedAt);
+      (r.results || []).forEach((res) => {
+        const id = res?.questionId;
+        if (typeof id === "string" && id.startsWith("live_") && at > (lastSeen.get(id) ?? -1))
+          lastSeen.set(id, at);
+      });
+    });
+  } catch (e) {
+    console.error("Failed to load quiz history for unseen-first:", e);
+    return newestFirst;
+  }
+  const unseen = newestFirst.filter((q) => !lastSeen.has(q.id));
+  const seen = newestFirst
+    .filter((q) => lastSeen.has(q.id))
+    .sort((a, b) => lastSeen.get(a.id) - lastSeen.get(b.id));
+  return [...unseen, ...seen];
+}
 
 export default function Quiz({ user, profile }) {
   const navigate = useNavigate();
@@ -18,12 +52,12 @@ export default function Quiz({ user, profile }) {
   );
   const topicsKey = useMemo(() => topics.join("|"), [topics]);
 
-  // Chosen on the Home page: how many questions, and whether to favour the newest live ones
+  // Chosen on the Home page: how many questions, and whether to put unseen live questions first
   const questionCount = useMemo(() => {
     const n = Math.floor(Number(location.state?.questionCount));
     return n > 0 ? n : QUIZ_CONFIG.questionsPerAttempt;
   }, [location.state?.questionCount]);
-  const newestFirst = !!location.state?.newestFirst;
+  const unseenFirst = !!location.state?.unseenFirst;
 
   // ✅ If quiz is ONLY live-checker -> hide/disable global timer
   const isLiveOnly = useMemo(() => {
@@ -395,15 +429,15 @@ export default function Quiz({ user, profile }) {
         if (t !== "live" && QUESTION_POOLS[t]) pool.push(...QUESTION_POOLS[t]);
       });
 
-      // live questions newest first: the checker lists them in file order, oldest first
-      let liveNewest = [];
+      // live questions in "unseen first" order for this user
+      let liveOrder = [];
 
       if (topics.includes("live")) {
         try {
           const liveQs = await fetchLiveQuestions();
-          liveNewest = [...liveQs].reverse();
+          if (unseenFirst && user?.uid) liveOrder = await orderUnseenFirst(liveQs, user.uid);
 
-          if (isLiveOnly && !newestFirst) {
+          if (isLiveOnly && !unseenFirst) {
             // half the newest, half a random draw from the rest
             const TOTAL = questionCount;
             const LAST_N = Math.ceil(TOTAL / 2);
@@ -437,15 +471,15 @@ export default function Quiz({ user, profile }) {
       const sliceCount = Math.min(questionCount, shuffled.length);
 
       let picked = shuffled.slice(0, sliceCount);
-      if (newestFirst && liveNewest.length) {
+      if (unseenFirst && liveOrder.length) {
         if (isLiveOnly) {
-          // the newest questions, in newest-first order
-          picked = liveNewest.slice(0, sliceCount);
+          // the questions this user has never had (newest first), then the longest unseen
+          picked = liveOrder.slice(0, sliceCount);
         } else {
-          // mixed topics: the live slots get the newest live questions, newest first
+          // mixed topics: the live slots get the user's least recently seen live questions
           const liveSlots = picked.flatMap((q, i) => (q.type === "live" ? [i] : []));
           liveSlots.forEach((slot, j) => {
-            picked[slot] = liveNewest[j];
+            picked[slot] = liveOrder[j];
           });
         }
       }
@@ -526,7 +560,7 @@ export default function Quiz({ user, profile }) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topicsKey, fetchLivePrompt, isLiveOnly, questionCount, newestFirst]);
+  }, [topicsKey, fetchLivePrompt, isLiveOnly, questionCount, unseenFirst, user?.uid]);
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex];
